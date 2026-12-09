@@ -1,0 +1,60 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Exoplanet Vetting Lab: planet or false positive?</title><style>:root{--bg:#0b1020;--card:#141b34;--ink:#e8ecf8;--mut:#9aa6c7;--acc:#5ab0ff;--warn:#ff9d4d;--bad:#ff5d6c;--ok:#4ad295}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+a{color:var(--acc)}header{padding:22px 20px 8px;max-width:1100px;margin:auto}h1{margin:0 0 4px;font-size:26px}p.sub{margin:0;color:var(--mut)}
+main{max-width:1100px;margin:auto;padding:8px 20px 40px}.card{background:var(--card);border-radius:12px;padding:14px 16px;margin:12px 0}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
+input,select,button{font:inherit;padding:7px 9px;border-radius:8px;border:1px solid #2a3560;background:#0e1530;color:var(--ink)}
+button{background:var(--acc);color:#04101f;border:0;font-weight:600;cursor:pointer}button.alt{background:#222c52;color:var(--ink)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.stat b{display:block;font-size:22px}.stat span{color:var(--mut);font-size:12px}
+table{width:100%;border-collapse:collapse}th,td{padding:7px 8px;text-align:left;border-bottom:1px solid #222c52;font-size:14px}th{color:var(--mut);font-weight:600;cursor:pointer}
+.tag{padding:2px 7px;border-radius:99px;font-size:12px;background:#222c52}.tag.h{background:#5a2330;color:#ffb3bb}.bar{height:8px;border-radius:4px;background:var(--acc);min-width:2px}
+#status{font-size:13px;color:var(--mut)}.note{font-size:13px;color:var(--mut)}footer{max-width:1100px;margin:auto;padding:0 20px 30px;color:var(--mut);font-size:12px}
+.res{font-size:20px}.meter{height:14px;border-radius:7px;background:linear-gradient(90deg,#ff5d6c,#ffd166,#4ad295);position:relative;margin:8px 0}.meter i{position:absolute;top:-4px;width:4px;height:22px;background:#fff;border-radius:2px}
+input[type=number]{width:130px}</style></head><body>
+<header><h1>Exoplanet Vetting Lab</h1><p class="sub">Kepler found thousands of dips in starlight. Many are planets, many are eclipsing stars in disguise. Try the checks astronomers use.</p></header><main>
+<div class="card"><b>1. Pick a real Kepler candidate</b> (or type your own numbers below)
+<div class="row" style="margin-top:8px"><label>Kepler Object of Interest<select id="pick"></select></label><button id="rand" class="alt">Random one</button></div></div>
+<div class="card"><b>2. Light-curve checks</b>
+<div class="row" style="margin-top:8px">
+<label>Transit depth / noise (SNR)<input type="number" step="0.1" id="snr"></label>
+<label>Secondary dip / primary dip<input type="number" step="0.01" id="sec_ratio"></label>
+<label>Odd vs even transit depth gap<input type="number" step="0.01" id="oe_diff"></label>
+<label>Transit duration / period<input type="number" step="0.01" id="dur_over_P"></label>
+<label>Transit depth (fraction)<input type="number" step="0.0001" id="depth"></label></div>
+<p class="note">A big secondary dip or an odd/even mismatch suggests two stars eclipsing each other, not a planet.</p></div>
+<div class="card"><b>3. Verdict</b><div class="res" id="verdict"></div><div class="meter"><i id="pin"></i></div><div id="why" class="note"></div></div>
+<div class="card"><b>How good is this?</b><div id="perf"></div>
+<p class="note"><b>Honest limits.</b> Trained on only 82 Kepler candidates (47 confirmed planets, 35 false positives) from the NASA Exoplanet Archive. The labels come from vetting that uses similar signals, so part of what the model learns is to reproduce that vetting. Treat the output as a teaching tool, not a discovery claim. A serious version needs thousands of targets and a held-out split by star. Python research code with a random forest and 5x5 cross-validation (74% vs 57% baseline) is in the repo; this page runs a simpler logistic model in your browser.</p></div>
+<div class="card" style="overflow-x:auto"><b>All 82 candidates</b><table><thead><tr><th>KOI</th><th>Archive label</th><th>SNR</th><th>Secondary ratio</th><th>Odd/even gap</th><th>Duration/period</th><th>Model says</th></tr></thead><tbody id="rows"></tbody></table></div>
+</main><footer>Data: Kepler light curves via MAST and the NASA Exoplanet Archive. Source: <a href="https://github.com/Kulraj69/nasa-exoplanet-hunter">github.com/Kulraj69/nasa-exoplanet-hunter</a></footer>
+<script>
+const $=id=>document.getElementById(id);const F=['snr','sec_ratio','oe_diff','dur_over_P','depth'];
+const NAMES={snr:'transit SNR',sec_ratio:'secondary dip',oe_diff:'odd/even gap',dur_over_P:'duration/period',depth:'transit depth'};
+let D=[],mu,sd,W;
+const tf=(f,v)=>f==='depth'?Math.log10(Math.max(1e-6,Math.abs(v))):f==='snr'?Math.log10(Math.max(.01,Math.abs(v))):v;
+function vec(r){return F.map(f=>tf(f,+r[f]))}
+function fit(X,y){const n=X.length,d=F.length;const m=Array(d).fill(0),s=Array(d).fill(0);
+X.forEach(x=>x.forEach((v,j)=>m[j]+=v/n));X.forEach(x=>x.forEach((v,j)=>s[j]+=(v-m[j])**2/n));s.forEach((v,j)=>s[j]=Math.sqrt(v)||1);
+let w=Array(d+1).fill(0);const Z=X.map(x=>x.map((v,j)=>(v-m[j])/s[j]));
+for(let it=0;it<600;it++){const g=Array(d+1).fill(0);Z.forEach((z,i)=>{let a=w[d];z.forEach((v,j)=>a+=w[j]*v);const p=1/(1+Math.exp(-a));const e=p-y[i];z.forEach((v,j)=>g[j]+=e*v/n);g[d]+=e/n});
+for(let j=0;j<=d;j++)w[j]-=.5*(g[j]+(j<d?.05*w[j]/n*10:0))}
+return{m,s,w}}
+function prob(M,x){let a=M.w[F.length];x.forEach((v,j)=>a+=M.w[j]*(v-M.m[j])/M.s[j]);return 1/(1+Math.exp(-a))}
+function contrib(x){return x.map((v,j)=>[F[j],W.w[j]*(v-mu[j])/sd[j]]).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1]))}
+function cur(){const r={};F.forEach(f=>r[f]=+$(f).value);return r}
+function verdict(){const p=prob(W,vec(cur()));const c=contrib(vec(cur()));const top=c[0];
+$('verdict').innerHTML=p>=.5?`Likely a <b style="color:var(--ok)">planet</b> (${Math.round(p*100)}% planet score)`:`Likely a <b style="color:var(--bad)">false positive</b> (${Math.round(p*100)}% planet score)`;
+$('pin').style.left=`calc(${p*100}% - 2px)`;$('why').textContent=`Biggest influence: ${NAMES[top[0]]} pushes the score ${top[1]>0?'toward planet':'toward false positive'}.`}
+function pickRow(i){const r=D[i];F.forEach(f=>$(f).value=(+r[f]).toPrecision(4));verdict()}
+fetch('features.csv').then(r=>r.text()).then(t=>{const L=t.trim().split('\n');const h=L[0].split(',');D=L.slice(1).map(l=>{const v=l.split(',');const o={};h.forEach((k,i)=>o[k]=v[i]);return o});
+const X=D.map(vec),y=D.map(r=>+r.y);W=fit(X,y);mu=W.m;sd=W.s;
+let ok=0;X.forEach((x,i)=>{const tr=X.filter((_,j)=>j!==i),ty=y.filter((_,j)=>j!==i);const M=fit(tr,ty);if((prob(M,x)>=.5)==(y[i]==1))ok++});
+const base=Math.max(y.filter(v=>v==1).length,y.filter(v=>v==0).length)/y.length;
+$('perf').innerHTML=`Leave-one-out accuracy of this in-browser model: <b>${(ok/D.length*100).toFixed(1)}%</b> on ${D.length} candidates. Always guessing "planet": ${(base*100).toFixed(1)}%.`;
+$('pick').innerHTML=D.map((r,i)=>`<option value="${i}">${r.n} (${r.y==1?'confirmed planet':'false positive'})</option>`).join('');
+$('pick').onchange=()=>pickRow(+$('pick').value);$('rand').onclick=()=>{const i=Math.floor(Math.random()*D.length);$('pick').value=i;pickRow(i)};
+F.forEach(f=>$(f).oninput=verdict);
+$('rows').innerHTML=D.map(r=>{const p=prob(W,vec(r));return `<tr><td>${r.n}</td><td>${r.y==1?'planet':'false positive'}</td><td>${(+r.snr).toFixed(2)}</td><td>${(+r.sec_ratio).toFixed(2)}</td><td>${(+r.oe_diff).toFixed(2)}</td><td>${(+r.dur_over_P).toFixed(2)}</td><td>${p>=.5?'planet':'false positive'} (${Math.round(p*100)}%)</td></tr>`}).join('');
+pickRow(0)});
+</script></body></html>

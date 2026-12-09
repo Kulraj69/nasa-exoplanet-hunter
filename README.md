@@ -1,5 +1,9 @@
 # Kepler exoplanet hunter (planet vs false positive)
 
+**Live demo: https://kulraj69.github.io/nasa-exoplanet-hunter/**
+
+The live page lets you pick a real Kepler candidate or enter your own light-curve checks and see a planet vs false-positive score from a logistic model trained in your browser on the 82 saved targets (leave-one-out accuracy shown on the page). The research results below use a random forest in Python.
+
 Classifies Kepler Objects of Interest as confirmed planets or false positives using vetting features
 computed from the actual Kepler light curves (lightkurve + NASA Exoplanet Archive).
 
