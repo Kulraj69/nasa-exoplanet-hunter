@@ -1,0 +1,5 @@
+numpy
+pandas
+scikit-learn
+requests
+lightkurve   # only for `download`
