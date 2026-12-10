@@ -1,60 +1,365 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Exoplanet Vetting Lab: planet or false positive?</title><style>:root{--bg:#0b1020;--card:#141b34;--ink:#e8ecf8;--mut:#9aa6c7;--acc:#5ab0ff;--warn:#ff9d4d;--bad:#ff5d6c;--ok:#4ad295}
-*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-a{color:var(--acc)}header{padding:22px 20px 8px;max-width:1100px;margin:auto}h1{margin:0 0 4px;font-size:26px}p.sub{margin:0;color:var(--mut)}
-main{max-width:1100px;margin:auto;padding:8px 20px 40px}.card{background:var(--card);border-radius:12px;padding:14px 16px;margin:12px 0}
-.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
-input,select,button{font:inherit;padding:7px 9px;border-radius:8px;border:1px solid #2a3560;background:#0e1530;color:var(--ink)}
-button{background:var(--acc);color:#04101f;border:0;font-weight:600;cursor:pointer}button.alt{background:#222c52;color:var(--ink)}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.stat b{display:block;font-size:22px}.stat span{color:var(--mut);font-size:12px}
-table{width:100%;border-collapse:collapse}th,td{padding:7px 8px;text-align:left;border-bottom:1px solid #222c52;font-size:14px}th{color:var(--mut);font-weight:600;cursor:pointer}
-.tag{padding:2px 7px;border-radius:99px;font-size:12px;background:#222c52}.tag.h{background:#5a2330;color:#ffb3bb}.bar{height:8px;border-radius:4px;background:var(--acc);min-width:2px}
-#status{font-size:13px;color:var(--mut)}.note{font-size:13px;color:var(--mut)}footer{max-width:1100px;margin:auto;padding:0 20px 30px;color:var(--mut);font-size:12px}
-.res{font-size:20px}.meter{height:14px;border-radius:7px;background:linear-gradient(90deg,#ff5d6c,#ffd166,#4ad295);position:relative;margin:8px 0}.meter i{position:absolute;top:-4px;width:4px;height:22px;background:#fff;border-radius:2px}
-input[type=number]{width:130px}</style></head><body>
-<header><h1>Exoplanet Vetting Lab</h1><p class="sub">Kepler found thousands of dips in starlight. Many are planets, many are eclipsing stars in disguise. Try the checks astronomers use.</p></header><main>
-<div class="card"><b>1. Pick a real Kepler candidate</b> (or type your own numbers below)
-<div class="row" style="margin-top:8px"><label>Kepler Object of Interest<select id="pick"></select></label><button id="rand" class="alt">Random one</button></div></div>
-<div class="card"><b>2. Light-curve checks</b>
-<div class="row" style="margin-top:8px">
-<label>Transit depth / noise (SNR)<input type="number" step="0.1" id="snr"></label>
-<label>Secondary dip / primary dip<input type="number" step="0.01" id="sec_ratio"></label>
-<label>Odd vs even transit depth gap<input type="number" step="0.01" id="oe_diff"></label>
-<label>Transit duration / period<input type="number" step="0.01" id="dur_over_P"></label>
-<label>Transit depth (fraction)<input type="number" step="0.0001" id="depth"></label></div>
-<p class="note">A big secondary dip or an odd/even mismatch suggests two stars eclipsing each other, not a planet.</p></div>
-<div class="card"><b>3. Verdict</b><div class="res" id="verdict"></div><div class="meter"><i id="pin"></i></div><div id="why" class="note"></div></div>
-<div class="card"><b>How good is this?</b><div id="perf"></div>
-<p class="note"><b>Honest limits.</b> Trained on only 82 Kepler candidates (47 confirmed planets, 35 false positives) from the NASA Exoplanet Archive. The labels come from vetting that uses similar signals, so part of what the model learns is to reproduce that vetting. Treat the output as a teaching tool, not a discovery claim. A serious version needs thousands of targets and a held-out split by star. Python research code with a random forest and 5x5 cross-validation (74% vs 57% baseline) is in the repo; this page runs a simpler logistic model in your browser.</p></div>
-<div class="card" style="overflow-x:auto"><b>All 82 candidates</b><table><thead><tr><th>KOI</th><th>Archive label</th><th>SNR</th><th>Secondary ratio</th><th>Odd/even gap</th><th>Duration/period</th><th>Model says</th></tr></thead><tbody id="rows"></tbody></table></div>
-</main><footer>Data: Kepler light curves via MAST and the NASA Exoplanet Archive. Source: <a href="https://github.com/Kulraj69/nasa-exoplanet-hunter">github.com/Kulraj69/nasa-exoplanet-hunter</a></footer>
-<script>
-const $=id=>document.getElementById(id);const F=['snr','sec_ratio','oe_diff','dur_over_P','depth'];
-const NAMES={snr:'transit SNR',sec_ratio:'secondary dip',oe_diff:'odd/even gap',dur_over_P:'duration/period',depth:'transit depth'};
-let D=[],mu,sd,W;
-const tf=(f,v)=>f==='depth'?Math.log10(Math.max(1e-6,Math.abs(v))):f==='snr'?Math.log10(Math.max(.01,Math.abs(v))):v;
-function vec(r){return F.map(f=>tf(f,+r[f]))}
-function fit(X,y){const n=X.length,d=F.length;const m=Array(d).fill(0),s=Array(d).fill(0);
-X.forEach(x=>x.forEach((v,j)=>m[j]+=v/n));X.forEach(x=>x.forEach((v,j)=>s[j]+=(v-m[j])**2/n));s.forEach((v,j)=>s[j]=Math.sqrt(v)||1);
-let w=Array(d+1).fill(0);const Z=X.map(x=>x.map((v,j)=>(v-m[j])/s[j]));
-for(let it=0;it<600;it++){const g=Array(d+1).fill(0);Z.forEach((z,i)=>{let a=w[d];z.forEach((v,j)=>a+=w[j]*v);const p=1/(1+Math.exp(-a));const e=p-y[i];z.forEach((v,j)=>g[j]+=e*v/n);g[d]+=e/n});
-for(let j=0;j<=d;j++)w[j]-=.5*(g[j]+(j<d?.05*w[j]/n*10:0))}
-return{m,s,w}}
-function prob(M,x){let a=M.w[F.length];x.forEach((v,j)=>a+=M.w[j]*(v-M.m[j])/M.s[j]);return 1/(1+Math.exp(-a))}
-function contrib(x){return x.map((v,j)=>[F[j],W.w[j]*(v-mu[j])/sd[j]]).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1]))}
-function cur(){const r={};F.forEach(f=>r[f]=+$(f).value);return r}
-function verdict(){const p=prob(W,vec(cur()));const c=contrib(vec(cur()));const top=c[0];
-$('verdict').innerHTML=p>=.5?`Likely a <b style="color:var(--ok)">planet</b> (${Math.round(p*100)}% planet score)`:`Likely a <b style="color:var(--bad)">false positive</b> (${Math.round(p*100)}% planet score)`;
-$('pin').style.left=`calc(${p*100}% - 2px)`;$('why').textContent=`Biggest influence: ${NAMES[top[0]]} pushes the score ${top[1]>0?'toward planet':'toward false positive'}.`}
-function pickRow(i){const r=D[i];F.forEach(f=>$(f).value=(+r[f]).toPrecision(4));verdict()}
-fetch('features.csv').then(r=>r.text()).then(t=>{const L=t.trim().split('\n');const h=L[0].split(',');D=L.slice(1).map(l=>{const v=l.split(',');const o={};h.forEach((k,i)=>o[k]=v[i]);return o});
-const X=D.map(vec),y=D.map(r=>+r.y);W=fit(X,y);mu=W.m;sd=W.s;
-let ok=0;X.forEach((x,i)=>{const tr=X.filter((_,j)=>j!==i),ty=y.filter((_,j)=>j!==i);const M=fit(tr,ty);if((prob(M,x)>=.5)==(y[i]==1))ok++});
-const base=Math.max(y.filter(v=>v==1).length,y.filter(v=>v==0).length)/y.length;
-$('perf').innerHTML=`Leave-one-out accuracy of this in-browser model: <b>${(ok/D.length*100).toFixed(1)}%</b> on ${D.length} candidates. Always guessing "planet": ${(base*100).toFixed(1)}%.`;
-$('pick').innerHTML=D.map((r,i)=>`<option value="${i}">${r.n} (${r.y==1?'confirmed planet':'false positive'})</option>`).join('');
-$('pick').onchange=()=>pickRow(+$('pick').value);$('rand').onclick=()=>{const i=Math.floor(Math.random()*D.length);$('pick').value=i;pickRow(i)};
-F.forEach(f=>$(f).oninput=verdict);
-$('rows').innerHTML=D.map(r=>{const p=prob(W,vec(r));return `<tr><td>${r.n}</td><td>${r.y==1?'planet':'false positive'}</td><td>${(+r.snr).toFixed(2)}</td><td>${(+r.sec_ratio).toFixed(2)}</td><td>${(+r.oe_diff).toFixed(2)}</td><td>${(+r.dur_over_P).toFixed(2)}</td><td>${p>=.5?'planet':'false positive'} (${Math.round(p*100)}%)</td></tr>`}).join('');
-pickRow(0)});
-</script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kepler Vetting Observatory — planet or false positive</title>
+  <meta name="description" content="Read 82 real Kepler Objects of Interest. Search and filter the saved feature table, inspect why an in-browser logistic model scores each target as a planet or a false positive, and see the repository’s random-forest metrics.">
+  <meta name="theme-color" content="#0b0d11">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#catalog">Skip to catalog</a>
+
+  <header class="mast" id="top">
+    <div class="mast-kicker">
+      <p class="kicker">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+          <circle cx="16" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="1.25"/>
+          <path d="M5 16.5 H11.2 L13.2 20.2 L16.4 11.2 L18.6 16.5 H27" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+        </svg>
+        Kepler vetting observatory
+      </p>
+      <p class="kicker">Saved sample · not a live archive feed</p>
+    </div>
+    <h1>Planet, or false positive?</h1>
+    <p class="deck">A reading room for Kepler Objects of Interest. Each row is a real target saved in this repository. The checks are the ones astronomers use on a light curve: how deep the dip is, whether a second dip sits halfway around the orbit, and whether odd and even transits match. This page does not draw simulated photometry and does not invent scores.</p>
+    <dl class="tape" id="tape">
+      <div>
+        <dt>Targets in the table</dt>
+        <dd id="stat-n">—</dd>
+      </div>
+      <div>
+        <dt>Archive confirmed</dt>
+        <dd id="stat-planet">—</dd>
+      </div>
+      <div>
+        <dt>Archive false positive</dt>
+        <dd id="stat-fp">—</dd>
+      </div>
+      <div>
+        <dt>Random forest, all features</dt>
+        <dd id="stat-rf">—</dd>
+        <p class="tape-note" id="stat-rf-note">5×5 cross-validation, from results.json</p>
+      </div>
+    </dl>
+  </header>
+
+  <nav class="contents" aria-label="On this page">
+    <a href="#catalog">Catalog</a>
+    <a href="#figures">Figures</a>
+    <a href="#record">Model record</a>
+    <a href="#sources">Sources</a>
+  </nav>
+
+  <main>
+    <div class="workspace">
+      <section class="panel" id="catalog" aria-labelledby="catalog-title">
+        <header class="panel-head">
+          <p class="eyebrow">01 — Catalog</p>
+          <h2 id="catalog-title">Kepler Objects of Interest</h2>
+          <p id="score-source" class="lede">Scores in this catalog load with the feature table.</p>
+        </header>
+
+        <div id="app-status" class="status" role="status">Reading the saved feature table…</div>
+        <div id="app-error" class="banner banner-error" hidden></div>
+
+        <form id="filters" class="filters" aria-label="Filter the catalog">
+          <div class="filter-search">
+            <label for="search">Search KOI name</label>
+            <input id="search" type="search" placeholder="K00752 or 752.01" autocomplete="off" spellcheck="false" enterkeyhint="search">
+          </div>
+
+          <fieldset class="chips">
+            <legend>Archive disposition</legend>
+            <div class="chip-row" role="group" aria-label="Archive disposition">
+              <button type="button" class="chip is-on" data-disposition="all" aria-pressed="true">All</button>
+              <button type="button" class="chip" data-disposition="confirmed" aria-pressed="false">Confirmed</button>
+              <button type="button" class="chip" data-disposition="false_positive" aria-pressed="false">False positive</button>
+              <button type="button" class="chip" data-disposition="candidate" aria-pressed="false">Candidate</button>
+            </div>
+          </fieldset>
+
+          <div class="range-grid">
+            <fieldset>
+              <legend>Orbital period (days)</legend>
+              <div class="range-pair">
+                <label>Minimum <input id="min-P" type="number" inputmode="decimal" step="any" autocomplete="off"></label>
+                <label>Maximum <input id="max-P" type="number" inputmode="decimal" step="any" autocomplete="off"></label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Transit SNR</legend>
+              <div class="range-pair">
+                <label>Minimum <input id="min-snr" type="number" inputmode="decimal" step="any" autocomplete="off"></label>
+                <label>Maximum <input id="max-snr" type="number" inputmode="decimal" step="any" autocomplete="off"></label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>In-sample planet score (%)</legend>
+              <div class="range-pair">
+                <label>Minimum <input id="min-score" type="number" inputmode="decimal" min="0" max="100" step="any" autocomplete="off"></label>
+                <label>Maximum <input id="max-score" type="number" inputmode="decimal" min="0" max="100" step="any" autocomplete="off"></label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Transit depth (ppm)</legend>
+              <div class="range-pair">
+                <label>Minimum <input id="min-depth" type="number" inputmode="decimal" min="0" step="any" autocomplete="off"></label>
+                <label>Maximum <input id="max-depth" type="number" inputmode="decimal" min="0" step="any" autocomplete="off"></label>
+              </div>
+            </fieldset>
+          </div>
+
+          <div class="radius-note" id="radius-note">
+            <h3>Planet radius</h3>
+            <p>Not in this table. Depth is the stored size measurement (fraction of starlight removed, shown here in parts per million). Turning that into a planet radius needs the host star’s radius, which was not saved, so no Earth-radius value is computed.</p>
+          </div>
+
+          <div class="filter-tools">
+            <label class="check"><input id="only-disagree" type="checkbox"> Model call differs from the archive</label>
+            <div class="filter-actions">
+              <label class="sort-mobile">Sort
+                <select id="sort-select">
+                  <option value="file">Table order</option>
+                  <option value="n">KOI name</option>
+                  <option value="disposition">Disposition</option>
+                  <option value="P">Orbital period</option>
+                  <option value="snr">SNR</option>
+                  <option value="depth">Depth</option>
+                  <option value="score">Planet score</option>
+                </select>
+              </label>
+              <button type="button" id="sort-dir" class="ghost" aria-pressed="false">Ascending</button>
+              <button type="button" id="random-koi" class="ghost">Random visible KOI</button>
+              <button type="button" id="reset-filters" class="ghost">Reset filters</button>
+            </div>
+          </div>
+        </form>
+
+        <p id="result-count" class="result-count" aria-live="polite"></p>
+        <div id="empty" class="empty" hidden></div>
+
+        <div class="table-wrap">
+          <table id="catalog-table">
+            <caption class="visually-hidden">Kepler Objects of Interest in the saved feature table. Activate a row to inspect it.</caption>
+            <thead>
+              <tr>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="n">KOI</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="disposition">Archive</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="P">Period (d)</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="snr">SNR</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="depth">Depth (ppm)</button></th>
+                <th scope="col" aria-sort="none"><button type="button" data-sort="score">Planet score</button></th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p id="quality-foot" class="footnote"></p>
+      </section>
+
+      <aside class="panel inspector" id="inspector" aria-labelledby="inspector-title">
+        <div class="drawer-bar">
+          <button type="button" id="close-inspector" class="ghost">Close</button>
+        </div>
+        <p class="eyebrow" id="inspector-kicker">02 — Inspector</p>
+        <div class="inspector-title-row">
+          <h2 id="inspector-title">Select a target</h2>
+          <p id="inspector-badge" class="disp" hidden></p>
+        </div>
+        <p id="inspector-facts" class="facts"></p>
+        <div id="disagree" class="banner" hidden></div>
+        <div id="quality" class="banner banner-note" hidden></div>
+
+        <div class="score-block" id="score-block" hidden>
+          <div class="score-top">
+            <p id="verdict" class="verdict" aria-live="polite"></p>
+            <p id="score-num" class="score-num"></p>
+          </div>
+          <div class="meter-label"><span>False positive</span><span>0.5</span><span>Planet</span></div>
+          <div class="meter-track" id="meter-track">
+            <span class="meter-mid" aria-hidden="true"></span>
+            <span class="meter-pin" id="meter-pin" aria-hidden="true"></span>
+          </div>
+          <p id="score-help" class="footnote"></p>
+        </div>
+
+        <section id="why-block" hidden>
+          <h3>What moved this score</h3>
+          <p id="why-lead"></p>
+          <ol id="contrib" class="contrib"></ol>
+          <p id="intercept-note" class="footnote"></p>
+        </section>
+
+        <section id="read-block" hidden>
+          <h3>How to read the measurements</h3>
+          <div id="readings" class="readings"></div>
+        </section>
+
+        <section id="compare-block" hidden>
+          <h3>Against the sample medians</h3>
+          <div class="table-wrap">
+            <table id="compare-table">
+              <caption class="visually-hidden">Selected target compared with medians of archive-confirmed planets and archive false positives.</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Feature</th>
+                  <th scope="col">This KOI</th>
+                  <th scope="col">Confirmed median</th>
+                  <th scope="col">False-positive median</th>
+                </tr>
+              </thead>
+              <tbody id="compare-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <figure class="schematic" id="schematic-block" hidden>
+          <div class="figure-kicker">Fig. 4</div>
+          <canvas id="schematic" width="640" height="280" aria-hidden="true"></canvas>
+          <figcaption id="schematic-caption"></figcaption>
+        </figure>
+
+        <form id="whatif" hidden>
+          <h3>Try different checks</h3>
+          <p class="footnote">Edits stay in this panel. They do not create a planet, and the catalog keeps the saved numbers. Empty or non-numeric entries are read as zero, the same rule the previous page used.</p>
+          <div class="whatif-grid">
+            <label>Transit SNR <input id="f-snr" type="number" inputmode="decimal" step="any" autocomplete="off"></label>
+            <label>Secondary dip / primary dip <input id="f-sec_ratio" type="number" inputmode="decimal" step="any" autocomplete="off"></label>
+            <label>Odd vs even depth gap <input id="f-oe_diff" type="number" inputmode="decimal" step="any" autocomplete="off"></label>
+            <label>Duration (hours) / period (days) <input id="f-dur_over_P" type="number" inputmode="decimal" step="any" autocomplete="off"></label>
+            <label>Transit depth (fraction) <input id="f-depth" type="number" inputmode="decimal" step="any" autocomplete="off"></label>
+          </div>
+          <p id="whatif-note" class="banner" hidden></p>
+          <div class="filter-actions">
+            <button type="button" id="reset-whatif" class="ghost">Reset to saved measurements</button>
+            <button type="button" id="copy-link" class="ghost">Copy link to this KOI</button>
+          </div>
+          <p id="copy-status" class="footnote" role="status"></p>
+        </form>
+      </aside>
+    </div>
+
+    <section class="panel" id="figures" aria-labelledby="figures-title">
+      <header class="panel-head">
+        <p class="eyebrow">03 — Sample figures</p>
+        <h2 id="figures-title">The 82 targets, measured</h2>
+        <p class="lede">Points are the saved feature table. Faint marks fall outside the current filters. Circles are archive-confirmed planets. Diamonds are archive false positives. Select a point to open the same inspector as the catalog.</p>
+      </header>
+
+      <div class="figure-grid">
+        <figure>
+          <div class="figure-kicker">Fig. 1 · Period and SNR</div>
+          <canvas id="plot-period" height="320" aria-hidden="true"></canvas>
+          <figcaption id="cap-period">Orbital period against transit signal-to-noise.</figcaption>
+        </figure>
+        <figure>
+          <div class="figure-kicker">Fig. 2 · Binary tells</div>
+          <canvas id="plot-binary" height="320" aria-hidden="true"></canvas>
+          <figcaption id="cap-binary">Secondary-eclipse ratio against the odd/even depth gap. The vertical line is zero secondary dip, a physical reference, not a decision threshold.</figcaption>
+        </figure>
+      </div>
+
+      <div class="hist-grid" id="hist-grid">
+        <figure>
+          <div class="figure-kicker">Fig. 3a · Period</div>
+          <canvas id="hist-P" height="180" aria-hidden="true"></canvas>
+          <figcaption>Orbital period (days).</figcaption>
+        </figure>
+        <figure>
+          <div class="figure-kicker">Fig. 3b · SNR</div>
+          <canvas id="hist-snr" height="180" aria-hidden="true"></canvas>
+          <figcaption>Transit SNR (depth / noise).</figcaption>
+        </figure>
+        <figure>
+          <div class="figure-kicker">Fig. 3c · Depth</div>
+          <canvas id="hist-depth" height="180" aria-hidden="true"></canvas>
+          <figcaption>Transit depth on a log scale (ppm labels).</figcaption>
+        </figure>
+        <figure>
+          <div class="figure-kicker">Fig. 3d · Secondary</div>
+          <canvas id="hist-sec" height="180" aria-hidden="true"></canvas>
+          <figcaption>Secondary-eclipse ratio. Negative means no dip at phase 0.5.</figcaption>
+        </figure>
+      </div>
+      <p class="legend" id="hist-legend">
+        <span class="legend-item"><i class="swatch swatch-planet" aria-hidden="true"></i> Confirmed</span>
+        <span class="legend-item"><i class="swatch swatch-fp" aria-hidden="true"></i> False positive</span>
+        <span class="legend-item"><i class="swatch swatch-mark" aria-hidden="true"></i> Selected KOI</span>
+      </p>
+      <div id="tip" class="tip" role="tooltip" hidden></div>
+    </section>
+
+    <section class="panel" id="record" aria-labelledby="record-title">
+      <header class="panel-head">
+        <p class="eyebrow">04 — Model record</p>
+        <h2 id="record-title">What was actually measured</h2>
+        <p class="lede">Research numbers are read from <a href="results.json">results.json</a>. The catalog scores are a separate logistic model fit in your browser. This repository does not report AUC, so none is shown.</p>
+      </header>
+      <div id="record-error" class="banner banner-error" hidden></div>
+      <div class="record-grid">
+        <div>
+          <h3>Repeated stratified cross-validation</h3>
+          <p class="footnote">5 splits × 5 repeats on the saved table. The bar is mean accuracy. The whisker is the reported standard deviation across folds. The brass rule is the majority-class baseline from the same file.</p>
+          <div id="metric-chart" class="metric-chart"></div>
+          <p id="perm-line" class="footnote"></p>
+        </div>
+        <div>
+          <h3>Random-forest feature importance</h3>
+          <p class="footnote">Importances from the random forest fit on all rows in the research script. They are not the logistic weights used in the catalog.</p>
+          <div id="importance" class="importance"></div>
+        </div>
+      </div>
+
+      <div class="loo-block" id="loo-block" hidden>
+        <h3>In-browser logistic model</h3>
+        <p id="loo-summary"></p>
+        <div class="loo-counts" id="loo-counts"></div>
+        <p class="footnote">Leave-one-out refits the logistic model without that row. The percent in the catalog is not that number: it is the in-sample score from one fit on every row, so a target influences its own score. The inspector also shows the leave-one-out score. Features are SNR, secondary ratio, odd/even gap, duration/period, and depth. SNR and depth enter as base-10 logarithms. The fit is 600 steps of batch gradient descent with the same small L2 penalty as the previous page.</p>
+      </div>
+
+      <div class="caveats">
+        <h3>Limits, from the project notes</h3>
+        <ul>
+          <li>The sample is small: 82 targets. Fold-to-fold scatter on the random forest is about a tenth of an accuracy point, so the mean can move.</li>
+          <li>It is not a random sample. Targets are the first of each class returned by an archive query with period between 1 and 30 days and model SNR above 15. The project notes that 18 of 100 attempted downloads failed and are missing.</li>
+          <li>Labels are NASA Exoplanet Archive dispositions. That vetting already uses signals like these, so part of what a model learns is to reproduce the archive, not to discover planets.</li>
+          <li>There is no held-out test split by star, no neural net, and no hyperparameter search in this repository.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="sources" id="sources">
+    <p class="eyebrow">05 — Sources</p>
+    <h2>Where the numbers come from</h2>
+    <p>Dispositions, orbital periods, and transit durations are from the NASA Exoplanet Archive cumulative Kepler Objects of Interest table, queried for <span class="mono">CONFIRMED</span> and <span class="mono">FALSE POSITIVE</span> only. Light-curve features (depth, noise, secondary eclipse, odd and even depths) were measured from Kepler photometry retrieved through MAST with Lightkurve, then saved in <a href="features.csv">features.csv</a>. This page reads that file and <a href="results.json">results.json</a>. It does not call the archive or MAST when you open it.</p>
+    <ul class="source-links">
+      <li><a href="https://exoplanetarchive.ipac.caltech.edu/">NASA Exoplanet Archive</a> (Caltech / IPAC)</li>
+      <li><a href="https://exoplanetarchive.ipac.caltech.edu/docs/API_kepcandidate_columns.html">Cumulative KOI column definitions</a></li>
+      <li><a href="https://archive.stsci.edu/missions-and-data/kepler">Kepler data at MAST</a> (STScI)</li>
+      <li><a href="https://science.nasa.gov/mission/kepler/">NASA Kepler mission</a></li>
+      <li><a href="https://github.com/Kulraj69/nasa-exoplanet-hunter">Source repository</a></li>
+    </ul>
+    <p class="footnote">Kepler was a NASA Discovery mission. Archive and MAST services are community data sources. This observatory is an independent reading of the saved table, not a NASA product.</p>
+    <p class="footnote">Typefaces: Newsreader, Public Sans, and IBM Plex Mono, used under the SIL Open Font License. License texts are in <a href="fonts/OFL-Newsreader.txt">fonts/</a>.</p>
+  </footer>
+
+  <button type="button" id="backdrop" class="backdrop" hidden aria-label="Close inspector"></button>
+  <button type="button" id="launcher" class="launcher" hidden>
+    <span>
+      <strong id="launcher-name">Inspector</strong>
+      <span id="launcher-meta"></span>
+    </span>
+    <span class="launcher-cta">Inspect</span>
+  </button>
+
+  <noscript>
+    <p class="banner banner-error noscript">This observatory needs JavaScript to fit the logistic model and draw the figures. The saved table is still available as <a href="features.csv">features.csv</a> and the research metrics as <a href="results.json">results.json</a>.</p>
+  </noscript>
+  <script src="app.js"></script>
+</body>
+</html>

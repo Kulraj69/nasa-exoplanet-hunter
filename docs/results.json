@@ -1,0 +1,32 @@
+{
+ "n": 82,
+ "planets": 47,
+ "false_positives": 35,
+ "majority_baseline": 0.573,
+ "rf_all_features": {
+  "mean": 0.752,
+  "std": 0.087
+ },
+ "rf_light_curve_only": {
+  "mean": 0.742,
+  "std": 0.11
+ },
+ "rf_catalog_only": {
+  "mean": 0.561,
+  "std": 0.128
+ },
+ "gradient_boosting_all": {
+  "mean": 0.693,
+  "std": 0.109
+ },
+ "permutation_p_value_rf_all": 0.0099,
+ "feature_importance": {
+  "depth": 0.153,
+  "snr": 0.189,
+  "sec_ratio": 0.151,
+  "oe_diff": 0.092,
+  "dur_over_P": 0.163,
+  "P": 0.096,
+  "dur": 0.156
+ }
+}
