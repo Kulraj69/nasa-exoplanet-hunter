@@ -55,3 +55,12 @@ def test_add_derived_handles_zero_depth():
 def test_evaluate_beats_baseline_on_saved_data():
     r = h.evaluate(n_perm=5)
     assert r["n"] == 82 and r["rf_all_features"]["mean"] > r["majority_baseline"]
+
+
+def test_pages_bundle_matches_saved_results_and_features():
+    import json
+    root = pathlib.Path(__file__).parent.parent
+    saved = json.loads((root / "results.json").read_text())
+    published = json.loads((root / "docs" / "results.json").read_text())
+    assert published == saved
+    assert (root / "data" / "features.csv").read_bytes() == (root / "docs" / "features.csv").read_bytes()

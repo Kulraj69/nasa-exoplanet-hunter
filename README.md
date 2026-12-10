@@ -2,7 +2,7 @@
 
 **Live demo: https://kulraj69.github.io/nasa-exoplanet-hunter/**
 
-The live page lets you pick a real Kepler candidate or enter your own light-curve checks and see a planet vs false-positive score from a logistic model trained in your browser on the 82 saved targets (leave-one-out accuracy shown on the page). The research results below use a random forest in Python.
+The GitHub Pages observatory (`docs/`) reads the saved feature table. Search and filter the 82 Kepler Objects of Interest, open any row for a plain-language reading of its checks, and compare an in-browser logistic score with the archive disposition. Research accuracies on the page are loaded from `results.json` (they are not typed into the page). The page does not invent planets, light curves, or an AUC. Planet radius is not in the feature table, so the size filter is transit depth. The logistic scores are fit in the browser; the research results below use a random forest in Python.
 
 Classifies Kepler Objects of Interest as confirmed planets or false positives using vetting features
 computed from the actual Kepler light curves (lightkurve + NASA Exoplanet Archive).
